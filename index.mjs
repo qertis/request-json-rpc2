@@ -8,6 +8,7 @@ const loadDevDependency = dependency => import(dependency);
  * @param {object} [obj.auth] - basic auth
  * @param {object} [obj.signature] - verification Ed25519 signatures
  * @param {string} [obj.credentials] - credentials
+ * @param {AbortSignal} [obj.signal] - abort signal
  * @param {boolean} [obj.dev] - development
  * @param {object} [app] - Express JS Application
  * @returns {Promise<object>}
@@ -20,6 +21,7 @@ export default async({
   signature,
   dev = false,
   credentials = 'omit',
+  signal,
 }, app) => {
   /**
   * @constant
@@ -127,7 +129,7 @@ export default async({
     headers: fheaders,
     method: 'POST',
     credentials,
-    signal: AbortSignal.timeout(SIGNAL_TIMEOUT),
+    signal: signal || AbortSignal.timeout(SIGNAL_TIMEOUT),
   }).then(response => {
     if (response.status >= 400) {
       throw new Error(response.statusText)

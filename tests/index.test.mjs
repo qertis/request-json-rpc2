@@ -33,3 +33,23 @@ test('MJS', async () => {
   }, app);
   assert.equal(result, 'PONG');
 });
+
+test('MJS supports custom abort signal', async () => {
+  const controller = new AbortController();
+  controller.abort();
+
+  const result = await requestJsonRpc2({
+    url: '/api',
+    body: {
+      id: '91135888-8aab-11ed-87f1-4fdf7c5ebb6e',
+      method: 'ping',
+      params: {
+        foo: 'bar',
+      },
+    },
+    signal: controller.signal,
+  });
+
+  assert.equal(result.jsonrpc, '2.0');
+  assert.equal(result.error.code, -32099);
+});

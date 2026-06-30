@@ -48,6 +48,7 @@ export interface JSONRPCRequest {
   auth?: AuthParams
   credentials?: string
   signature?: signature
+  signal?: AbortSignal
 }
 
 declare const _default: (request: JSONRPCRequest) => Promise<JSONRPCResponse>;
