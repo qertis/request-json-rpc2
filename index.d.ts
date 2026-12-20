@@ -9,48 +9,72 @@ type signature = {
   readonly publicKeyBase58: string
 }
 
+export type JSONValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JSONValue[]
+  | { [key: string]: JSONValue }
+
 export interface JSONRPCResponseBase {
   jsonrpc: version;
-  id: string | null;
+  id: string | number | null;
 }
 
 export interface JSONRPCSuccessResponse extends JSONRPCResponseBase {
-  result: string;
-  error: never;
+  result: JSONValue;
+  error?: never;
 }
 
 export interface JSONRPCErrorResponse extends JSONRPCResponseBase {
   error: {
     code: number;
     message: string;
+    data?: JSONValue;
+    httpStatus?: number;
   };
-  result: never;
+  result?: never;
 }
 
 export type JSONRPCResponse = JSONRPCSuccessResponse | JSONRPCErrorResponse;
+
+export type JSONRPCBatchResponse = JSONRPCResponse[] | JSONRPCErrorResponse
 
 type AuthParams = {
   user: string
   pass: string
 }
 
-type RequestParams<T> = T extends object ? T : string[]
+export interface JSONRPCRequestBody {
+  jsonrpc?: version
+  id?: string | number | null
+  method: string
+  params?: object
+}
 
-export interface JSONRPCRequest {
+interface RequestOptions {
   url: string
-  body: {
-    jsonrpc: version
-    id: string
-    method: string
-    params: RequestParams<any>
-  }
   headers?: Record<string, string>
   auth?: AuthParams
   credentials?: string
   signature?: signature
   signal?: AbortSignal
+  redirect?: RequestRedirect
 }
 
-declare const _default: (request: JSONRPCRequest) => Promise<JSONRPCResponse>;
+export interface JSONRPCRequest extends RequestOptions {
+  body: JSONRPCRequestBody
+}
 
-export default _default;
+export interface JSONRPCBatchRequest extends RequestOptions {
+  body: readonly JSONRPCRequestBody[]
+}
+
+declare function requestJsonRpc2(request: JSONRPCRequest): Promise<JSONRPCResponse>
+declare function requestJsonRpc2(request: JSONRPCBatchRequest): Promise<JSONRPCBatchResponse>
+declare function requestJsonRpc2(
+  request: JSONRPCRequest | JSONRPCBatchRequest,
+): Promise<JSONRPCResponse | JSONRPCBatchResponse>
+
+export default requestJsonRpc2

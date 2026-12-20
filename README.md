@@ -9,13 +9,47 @@ Super simple to use request JSON-RPC 2 is designed to be the simplest way possib
 import requestJsonRpc2 from 'request-json-rpc2';
 
 const result = await requestJsonRpc2({
-  url: String,
+  url: 'https://foobar.com/rpc',
   body: {
-    method: String,
-    params: Array | Object,
+    id: 1,
+    method: 'sum',
+    params: [2, 3],
   },
 });
 ```
+
+### Batch
+
+```javascript
+import requestJsonRpc2 from 'request-json-rpc2';
+
+const controller = new AbortController();
+const responses = await requestJsonRpc2({
+  url: '/rpc',
+  body: [
+    { id: 'a', method: 'create', params: { name: 'Meeting' } },
+    { id: 'b', method: 'edit', params: {
+      id_task: { $taskFrom: 'a' }, name: 'Team meeting',
+    } },
+  ],
+  signal: controller.signal,
+  redirect: 'error',
+});
+
+if (Array.isArray(responses)) {
+  const byId = new Map(responses.map(response => [response.id, response]));
+  const edit = byId.get('b');
+  if (edit?.error) {
+    console.log(edit.error.code, edit.error.message, edit.error.data);
+  } else {
+    console.log(edit?.result);
+  }
+} else {
+  console.log(responses.id, responses.error.httpStatus, responses.error);
+}
+```
+
+### Single call with custom headers
 
 Powerful sample
 

@@ -1,17 +1,48 @@
 const loadDevDependency = dependency => import(dependency);
 
+const VERSION = '2.0';
+const INTERNAL_ERROR = -32603;
+const GENERAL_ERROR = -32099;
+const INVALID_PARAMS = -32602;
+const TIMEOUT = -32098;
+const ABORTED = -32097;
+const INVALID_RESPONSE = -32096;
+const HTTP_ERROR = -32095;
+const SIGNAL_TIMEOUT = 30000;
+
+const hasError = reply =>
+  reply?.id !== undefined &&
+  Number.isInteger(reply.error?.code) &&
+  typeof reply.error.message === 'string' &&
+  !Object.hasOwn(reply, 'result');
+
+const responseError = (batch, status, statusText) => {
+  const httpError = status < 200 || status >= 300;
+  let code = httpError ? HTTP_ERROR : INVALID_RESPONSE;
+  if (!batch) {
+    code = status === 404 ? INTERNAL_ERROR : GENERAL_ERROR;
+  }
+  const message = httpError ? statusText || 'HTTP request failed' : 'Invalid JSON-RPC response';
+  return {
+    jsonrpc: VERSION,
+    id: null,
+    error: { code, message: `HTTP ${status}: ${message}` },
+  };
+};
+
 /**
  * @param {object} obj - object
  * @param {string} obj.url - url
- * @param {object} obj.body - body
+ * @param {object|object[]} obj.body - JSON-RPC request or batch
  * @param {object} [obj.headers] - headers
  * @param {object} [obj.auth] - basic auth
  * @param {object} [obj.signature] - verification Ed25519 signatures
  * @param {string} [obj.credentials] - credentials
  * @param {AbortSignal} [obj.signal] - abort signal
+ * @param {RequestRedirect} [obj.redirect] - Fetch redirect policy
  * @param {boolean} [obj.dev] - development
  * @param {object} [app] - Express JS Application
- * @returns {Promise<object>}
+ * @returns {Promise<object|object[]>}
  */
 export default async({
   url,
@@ -21,145 +52,187 @@ export default async({
   signature,
   dev = false,
   credentials = 'omit',
-  signal,
+  signal = AbortSignal.timeout(SIGNAL_TIMEOUT),
+  redirect,
 }, app) => {
-  /**
-  * @constant
-  * @type {string}
-  */
-  const VERSION = '2.0';
-  /**
-   * @constant
-   * @type {number}
-   */
-  const INTERNAL_ERROR = -32603;
-  /**
-   * @constant
-   * @type {number}
-   */
-  const GENERAL_ERROR = -32099;
-  /**
-   * @constant
-   * @type {number}
-   */
-  const SIGNAL_TIMEOUT = 30000;
-  if ('production' !== process.env.NODE_ENV) {
-    if (dev) {
-      if (!app) {
-        return Promise.reject({
-          jsonrpc: VERSION,
-          error: {code: INTERNAL_ERROR, message: '"app" not found in second argument'},
-          id: null,
-        });
-      }
-      const parameters = {
-        method: 'POST',
-        url: url,
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          ...headers,
-        },
-        body: {
-          jsonrpc: VERSION,
-          ...body,
-        },
-        json: true,
-      };
-      if (signature) {
-        parameters.headers['Signature'] = JSON.stringify(signature);
-      }
-      if (auth) {
-        parameters.auth = auth;
-      }
-      const request = await loadDevDependency('supertest');
-      const {post} = request.default(app);
-      return post(url)
-        .send({
-          method: parameters.method,
-          url: parameters.url,
-          headers: parameters.headers,
-          body,
-        })
-        .then(response => response.body)
-        .catch(e => ({
-          jsonrpc: VERSION,
-          error: {code: INTERNAL_ERROR, message: e.message},
-          id: null,
-        }))
+  const batch = Array.isArray(body);
+  let payload;
+  if (batch) {
+    if (!body.length) {
+      throw new RangeError('JSON-RPC batch must not be empty');
     }
+    payload = body.map(({ method, id, params }) => ({
+      jsonrpc: VERSION,
+      method,
+      id,
+      params,
+    }));
+  } else {
+    const { method, id, params } = body;
+    if (params && typeof params !== 'object') {
+      return {
+        jsonrpc: VERSION,
+        error: {
+          code: INVALID_PARAMS,
+          message: 'Invalid params',
+        },
+        id: null,
+      };
+    }
+    payload = {
+      jsonrpc: VERSION,
+      method,
+      id,
+      params: params || undefined,
+    };
   }
 
-  const fheaders = new Headers();
-  Object.keys(headers).forEach(((key) => {
-    fheaders.append(key, headers[key]);
-  }));
+  const fheaders = new Headers(headers);
   if (!fheaders.has('Accept')) {
-    fheaders.append('Accept', 'application/json');
+    fheaders.set('Accept', 'application/json');
   }
   if (!fheaders.has('Content-Type')) {
-    fheaders.append('Content-Type', 'application/json');
+    fheaders.set('Content-Type', 'application/json');
   }
   if (signature) {
     fheaders.append('Signature', JSON.stringify(signature));
   }
-  if (auth && auth.user && auth.pass) {
-    const basicAuth = 'Basic ' +
-      Buffer.from(auth.user + ':' + auth.pass).toString('base64');
-    fheaders.set('Authorization', basicAuth);
+  if (auth?.user && auth.pass) {
+    const bytes = new TextEncoder().encode(`${auth.user}:${auth.pass}`);
+    const token = bytes.toBase64 ? bytes.toBase64() : btoa(String.fromCharCode(...bytes));
+    fheaders.set('Authorization', 'Basic ' + token);
   }
-  const parameters = {
-    jsonrpc: VERSION,
-    method: body.method,
-  }
-  if (body.id) {
-    parameters.id = body.id;
-  }
-  if (body.params && typeof body.params !== 'object') {
-    return {
-      jsonrpc: VERSION,
-      error: { code: -32602, message: 'Invalid params' },
-      id: null,
-    };
-  }
-  if (body.params) {
-    parameters.params = body.params;
-  }
-  return fetch(url, {
-    body: JSON.stringify(parameters),
-    headers: fheaders,
-    method: 'POST',
-    credentials,
-    signal: signal || AbortSignal.timeout(SIGNAL_TIMEOUT),
-  }).then(response => {
-    if (response.status >= 400) {
-      throw new Error(response.statusText)
+
+  const notificationsOnly = batch && payload.every(item => item.id === undefined);
+  const serialized = JSON.stringify(payload);
+  const cancelledBeforeSend = signal.aborted;
+  let response;
+  try {
+    signal.throwIfAborted();
+    let reply;
+    if ('production' !== process.env.NODE_ENV && dev) {
+      if (!app) {
+        return Promise.reject({
+          jsonrpc: VERSION,
+          error: {
+            code: INTERNAL_ERROR,
+            message: '"app" not found in second argument',
+          },
+          id: null,
+        });
+      }
+      const { default: supertest } = await loadDevDependency('supertest');
+      const post = supertest(app).post(url).set(Object.fromEntries(fheaders));
+      if (batch) {
+        post.send(serialized);
+      } else {
+        const parameters = {
+          method: 'POST',
+          url,
+          headers: {
+            ...headers,
+            'Content-Type': 'application/json; charset=utf-8',
+          },
+          body,
+        };
+        if (signature) {
+          parameters.headers.Signature = JSON.stringify(signature);
+        }
+        if (auth) {
+          parameters.auth = auth;
+        }
+        post.send(parameters);
+      }
+      signal.addEventListener('abort', () => post.req.destroy(), { once: true });
+      response = await post.then().finally(() => signal.removeEventListener('abort', () => post.req.destroy()));
+      if (notificationsOnly && response.ok && response.text === '') {
+        return [];
+      }
+      reply = response.body;
+    } else {
+      response = await fetch(url, {
+        method: 'POST',
+        body: serialized,
+        headers: fheaders,
+        credentials,
+        signal,
+        redirect,
+      });
+      if (notificationsOnly && response.ok && (!response.body || response.headers.get('content-length') === '0')) {
+        return [];
+      }
+      reply = await response.json();
     }
-    return response.json();
-  }).then(body => {
-    if (body.name === 'InternalServerError') {
+
+    if (!response.ok) {
+      const replies = Array.isArray(reply) ? reply : [reply];
+      const errors = replies.filter(hasError);
+      if (!errors.length) {
+        return responseError(batch, response.status, response.statusText);
+      }
+      for (const item of errors) {
+        item.error.httpStatus = response.status;
+      }
+    }
+    if (batch) {
+      if (hasError(reply) && (reply.id === null || !response.ok)) {
+        return reply;
+      }
+      if (!Array.isArray(reply) || !reply.length) {
+        return responseError(batch, response.status, response.statusText);
+      }
+      for (const item of reply) {
+        if (hasError(item)) {
+          continue;
+        }
+        if (item?.id === undefined || item.error !== undefined || !Object.hasOwn(item, 'result')) {
+          return responseError(batch, response.status, response.statusText);
+        }
+      }
+      return reply;
+    }
+
+    if (reply?.name === 'InternalServerError' && !hasError(reply)) {
       return {
         jsonrpc: VERSION,
-        error: { code: body.code, message: body.message },
+        error: { code: reply.code, message: reply.message },
         id: null,
       };
     }
-    return body;
-  }).catch(({message}) => {
-    switch (message) {
-      case 'Not Found': {
-        return {
-          jsonrpc: VERSION,
-          error: { code: INTERNAL_ERROR, message: message },
-          id: null,
-        };
+    return reply;
+  } catch (cause) {
+    const httpStatus = response?.status ?? cause?.statusCode;
+    let code;
+    let message;
+    if (signal.aborted) {
+      const timeout = signal.reason?.name === 'TimeoutError';
+      code = timeout ? TIMEOUT : ABORTED;
+      message = timeout ? 'Request timed out' : 'Request aborted';
+      if (cancelledBeforeSend) {
+        message += ' before sending';
       }
-      default: {
-        return {
-          jsonrpc: VERSION,
-          error: { code: GENERAL_ERROR, message: message },
-          id: null,
-        };
+      if (signal.reason?.message) {
+        message += `: ${signal.reason.message}`;
       }
+    } else if (httpStatus !== undefined && (cause instanceof SyntaxError || httpStatus < 200 || httpStatus >= 300)) {
+      return responseError(batch, httpStatus, response?.statusText);
+    } else {
+      code = GENERAL_ERROR;
+      message = cause?.message ?? 'Network request failed';
     }
-  });
+    if (!batch) {
+      code = httpStatus === 404 ? INTERNAL_ERROR : GENERAL_ERROR;
+    }
+    if (httpStatus !== undefined) {
+      message = `HTTP ${httpStatus}: ${message}`;
+    }
+    return {
+      jsonrpc: VERSION,
+      id: null,
+      error: {
+        code,
+        message,
+      },
+    };
+  }
 };

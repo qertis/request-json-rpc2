@@ -8,16 +8,19 @@
   "types": "index.d.ts",
   "exports": {
     ".": {
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./dist/index.cjs"
+      },
       "types": "./index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": "./dist/index.mjs"
     }
   },
   "scripts": {
     "test": "npm run test:esm && npm run test:cjs",
     "test:esm": "node tests/index.test.mjs",
     "test:cjs": "node tests/index.test.cjs",
-    "build": "NODE_ENV=production parcel build index.mjs --no-autoinstall --no-content-hash"
+    "build": "NODE_ENV=production parcel build --no-autoinstall --no-content-hash"
   },
   "repository": {
     "type": "git",
@@ -25,11 +28,13 @@
   },
   "targets": {
     "main": {
+      "source": "index.cjs",
       "isLibrary": true,
       "optimize": true,
       "scopeHoist": true
     },
     "module": {
+      "source": "index.mjs",
       "isLibrary": true,
       "optimize": true,
       "scopeHoist": true
@@ -39,6 +44,7 @@
   "files": [
     "dist/index.cjs",
     "dist/index.mjs",
+    "index.d.cts",
     "index.d.ts"
   ],
   "keywords": [
